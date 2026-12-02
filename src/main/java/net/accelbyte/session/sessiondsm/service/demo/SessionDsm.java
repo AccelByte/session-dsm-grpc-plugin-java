@@ -5,6 +5,7 @@
 package net.accelbyte.session.sessiondsm.service.demo;
 
 import io.grpc.stub.StreamObserver;
+import net.accelbyte.session.sessiondsm.service.SessionDsmObs;
 import lombok.extern.slf4j.Slf4j;
 import org.lognet.springboot.grpc.GRpcService;
 
@@ -36,8 +37,10 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void createGameSession(RequestCreateGameSession request,
             StreamObserver<ResponseCreateGameSession> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         if (request.getRequestedRegionList().isEmpty()) {
-            log.error("Please provide requested region.");
+            SessionDsmObs.reject(log, responseObserver, "requested region is required");
+            return;
         }
 
         log.info("createGameSession in DEMO");
@@ -69,6 +72,7 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void terminateGameSession(RequestTerminateGameSession request,
             StreamObserver<ResponseTerminateGameSession> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         log.info("terminateGameSession in DEMO");
         ResponseTerminateGameSession response = ResponseTerminateGameSession.newBuilder()
                 .setNamespace(request.getNamespace())
@@ -84,37 +88,30 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void createGameSessionAsync(RequestCreateGameSession request,
             StreamObserver<ResponseCreateGameSessionAsync> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         ResponseCreateGameSessionAsync response = ResponseCreateGameSessionAsync.newBuilder()
                 .setSuccess(true)
                 .setMessage("success")
                 .build();
 
-        Thread thread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Thread.sleep(2000);
-                    GameSession wrapper = new GameSession(sdk);
-                    AdminUpdateDSInformation operation = AdminUpdateDSInformation
-                            .builder()
-                            .namespace(request.getNamespace())
-                            .sessionId(request.getSessionId())
-                            .body(ApimodelsUpdateGamesessionDSInformationRequest.builder()
-                                    .status("AVAILABLE")
-                                    .port(1223)
-                                    .serverId("123455")
-                                    .ip("192.168.1.1")
-                                    .description("testing")
-                                    .build())
-                            .build();
+        SessionDsmObs.startAsyncWorker(log, () -> {
+            Thread.sleep(2000);
+            GameSession wrapper = new GameSession(sdk);
+            AdminUpdateDSInformation operation = AdminUpdateDSInformation
+                    .builder()
+                    .namespace(request.getNamespace())
+                    .sessionId(request.getSessionId())
+                    .body(ApimodelsUpdateGamesessionDSInformationRequest.builder()
+                            .status("AVAILABLE")
+                            .port(1223)
+                            .serverId("123455")
+                            .ip("192.168.1.1")
+                            .description("testing")
+                            .build())
+                    .build();
 
-                    wrapper.adminUpdateDSInformation(operation);
-                } catch (Exception e) {
-                    log.error("Error updating DS information", e);
-                }
-            }
+            wrapper.adminUpdateDSInformation(operation);
         });
-        thread.start();
 
         responseObserver.onNext(response);
         responseObserver.onCompleted();

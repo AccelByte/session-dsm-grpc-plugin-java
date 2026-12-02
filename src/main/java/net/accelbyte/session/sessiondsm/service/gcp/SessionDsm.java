@@ -15,6 +15,8 @@ import org.lognet.springboot.grpc.GRpcService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import lombok.extern.slf4j.Slf4j;
+import net.accelbyte.session.sessiondsm.observability.Obs;
+import net.accelbyte.session.sessiondsm.service.SessionDsmObs;
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -88,8 +90,10 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void createGameSession(RequestCreateGameSession request,
             StreamObserver<ResponseCreateGameSession> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         if (request.getRequestedRegionList().isEmpty()) {
-            log.error("Please provide requested region.");
+            SessionDsmObs.reject(log, responseObserver, "requested region is required");
+            return;
         }
 
         log.info("createGameSession in GCP");
@@ -97,12 +101,14 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
         String selectedRegion = request.getRequestedRegion(0);
         String gcpRegion = awsToGcpRegionMap.get(selectedRegion);
         if (gcpRegion == null) {
-            log.error("Unknown AWS region: " + selectedRegion);
+            SessionDsmObs.reject(log, responseObserver, "unknown AWS region: " + selectedRegion);
+            return;
         }
 
         List<String> zones = gcpZones.get(gcpRegion);
         if (zones == null || zones.isEmpty()) {
-            log.error("Unknown AWS region: " + selectedRegion);
+            SessionDsmObs.reject(log, responseObserver, "no GCP zones configured for region: " + selectedRegion);
+            return;
         }
 
         String gcpZone = zones.get(ThreadLocalRandom.current().nextInt(zones.size()));
@@ -141,7 +147,7 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
             responseObserver.onNext(response);
             responseObserver.onCompleted();
         } catch (Exception e) {
-            log.error("Failed to create game session: {}", e.getMessage(), e);
+            Obs.recordError(log, e, "failed to create GCP instance");
             responseObserver.onError(new StatusRuntimeException(
                     Status.INTERNAL.withDescription("Failed to create instance: " + e.getMessage())));
         }
@@ -150,7 +156,8 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void terminateGameSession(RequestTerminateGameSession request,
             StreamObserver<ResponseTerminateGameSession> responseObserver) {
-        log.info("createGameSession in GCP");
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
+        log.info("terminateGameSession in GCP");
         String instanceName = request.getNamespace() + "-" + request.getSessionId();
         try {
             OperationFuture<Operation, Operation> operation = instancesClient.deleteAsync(config.getGcpProjectId(),
@@ -167,7 +174,7 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
             responseObserver.onNext(response);
             responseObserver.onCompleted();
         } catch (Exception e) {
-            log.error("Failed to terminate instance: {}", e.getMessage(), e);
+            Obs.recordError(log, e, "failed to terminate GCP instance");
             responseObserver.onError(new StatusRuntimeException(
                     Status.INTERNAL.withDescription("Failed to terminate instance: " + e.getMessage())));
         }
@@ -176,37 +183,30 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void createGameSessionAsync(RequestCreateGameSession request,
             StreamObserver<ResponseCreateGameSessionAsync> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         ResponseCreateGameSessionAsync response = ResponseCreateGameSessionAsync.newBuilder()
                 .setSuccess(true)
                 .setMessage("success")
                 .build();
 
-        Thread thread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Thread.sleep(2000);
-                    GameSession wrapper = new GameSession(sdk);
-                    AdminUpdateDSInformation operation = AdminUpdateDSInformation
-                            .builder()
-                            .namespace(request.getNamespace())
-                            .sessionId(request.getSessionId())
-                            .body(ApimodelsUpdateGamesessionDSInformationRequest.builder()
-                                    .status("AVAILABLE")
-                                    .port(1223)
-                                    .serverId("123455")
-                                    .ip("192.168.1.1")
-                                    .description("testing")
-                                    .build())
-                            .build();
+        SessionDsmObs.startAsyncWorker(log, () -> {
+            Thread.sleep(2000);
+            GameSession wrapper = new GameSession(sdk);
+            AdminUpdateDSInformation operation = AdminUpdateDSInformation
+                    .builder()
+                    .namespace(request.getNamespace())
+                    .sessionId(request.getSessionId())
+                    .body(ApimodelsUpdateGamesessionDSInformationRequest.builder()
+                            .status("AVAILABLE")
+                            .port(1223)
+                            .serverId("123455")
+                            .ip("192.168.1.1")
+                            .description("testing")
+                            .build())
+                    .build();
 
-                    wrapper.adminUpdateDSInformation(operation);
-                } catch (Exception e) {
-                    log.error("Error updating DS information", e);
-                }
-            }
+            wrapper.adminUpdateDSInformation(operation);
         });
-        thread.start();
 
         responseObserver.onNext(response);
         responseObserver.onCompleted();
