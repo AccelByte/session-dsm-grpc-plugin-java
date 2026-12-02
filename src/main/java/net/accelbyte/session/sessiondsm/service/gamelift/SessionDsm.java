@@ -10,6 +10,7 @@ import com.amazonaws.services.gamelift.AmazonGameLift;
 import com.amazonaws.services.gamelift.AmazonGameLiftClientBuilder;
 import com.amazonaws.services.gamelift.model.CreateGameSessionRequest;
 import com.amazonaws.services.gamelift.model.CreateGameSessionResult;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import org.lognet.springboot.grpc.GRpcService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,8 @@ import net.accelbyte.session.sessiondsm.model.ServerStatusType;
 import net.accelbyte.session.sessiondsm.model.ServerServiceType;
 import net.accelbyte.session.sessiondsm.config.AppConfigRepository;
 import lombok.extern.slf4j.Slf4j;
+import net.accelbyte.session.sessiondsm.observability.Obs;
+import net.accelbyte.session.sessiondsm.service.SessionDsmObs;
 
 @Slf4j
 @GRpcService
@@ -57,8 +60,10 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void createGameSession(RequestCreateGameSession request,
             StreamObserver<ResponseCreateGameSession> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         if (request.getRequestedRegionList().isEmpty()) {
-            log.info("Please provide requested region.");
+            SessionDsmObs.reject(log, responseObserver, "requested region is required");
+            return;
         }
 
         log.info("createGameSession in GAMELIFT");
@@ -98,15 +103,18 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
             responseObserver.onNext(response);
             responseObserver.onCompleted();
         } catch (Exception e) {
-            log.error("Error creating GameLift session: ", e);
-            responseObserver.onError(e);
+            Obs.recordError(log, e, "failed to create GameLift game session");
+            responseObserver.onError(Status.INTERNAL
+                    .withDescription("failed to create GameLift game session: " + e.getMessage())
+                    .asRuntimeException());
         }
     }
 
     @Override
     public void terminateGameSession(RequestTerminateGameSession request,
             StreamObserver<ResponseTerminateGameSession> responseObserver) {
-        log.info("createGameSession in GAMELIFT");
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
+        log.info("terminateGameSession in GAMELIFT");
         ResponseTerminateGameSession response = ResponseTerminateGameSession.newBuilder()
                 .setNamespace(request.getNamespace())
                 .setReason("")
@@ -121,37 +129,30 @@ public class SessionDsm extends SessionDsmGrpc.SessionDsmImplBase {
     @Override
     public void createGameSessionAsync(RequestCreateGameSession request,
             StreamObserver<ResponseCreateGameSessionAsync> responseObserver) {
+        SessionDsmObs.tagSession(request.getNamespace(), request.getSessionId());
         ResponseCreateGameSessionAsync response = ResponseCreateGameSessionAsync.newBuilder()
                 .setSuccess(true)
                 .setMessage("success")
                 .build();
 
-        Thread thread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Thread.sleep(2000);
-                    GameSession wrapper = new GameSession(sdk);
-                    AdminUpdateDSInformation operation = AdminUpdateDSInformation
-                            .builder()
-                            .namespace(request.getNamespace())
-                            .sessionId(request.getSessionId())
-                            .body(ApimodelsUpdateGamesessionDSInformationRequest.builder()
-                                    .status("AVAILABLE")
-                                    .port(1223)
-                                    .serverId("123455")
-                                    .ip("192.168.1.1")
-                                    .description("testing")
-                                    .build())
-                            .build();
+        SessionDsmObs.startAsyncWorker(log, () -> {
+            Thread.sleep(2000);
+            GameSession wrapper = new GameSession(sdk);
+            AdminUpdateDSInformation operation = AdminUpdateDSInformation
+                    .builder()
+                    .namespace(request.getNamespace())
+                    .sessionId(request.getSessionId())
+                    .body(ApimodelsUpdateGamesessionDSInformationRequest.builder()
+                            .status("AVAILABLE")
+                            .port(1223)
+                            .serverId("123455")
+                            .ip("192.168.1.1")
+                            .description("testing")
+                            .build())
+                    .build();
 
-                    wrapper.adminUpdateDSInformation(operation);
-                } catch (Exception e) {
-                    log.error("Error updating DS information", e);
-                }
-            }
+            wrapper.adminUpdateDSInformation(operation);
         });
-        thread.start();
 
         responseObserver.onNext(response);
         responseObserver.onCompleted();
