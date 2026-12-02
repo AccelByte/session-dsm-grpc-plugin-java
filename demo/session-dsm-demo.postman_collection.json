@@ -291,7 +291,7 @@
 				"header": [],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n  \"name\": \"extend-override-demo\",\r\n  \"minPlayers\": 1,\r\n  \"maxPlayers\": 2,\r\n  \"maxActiveSessions\": -1,\r\n  \"joinability\": \"OPEN\",\r\n  \"inviteTimeout\": 60,\r\n  \"inactiveTimeout\": 60,\r\n  \"autoJoin\": true,\r\n  \"type\": \"DS\",\r\n  \"dsSource\": \"custom\",\r\n  \"dsManualSetReady\": false,\r\n  \"requestedRegions\": [\"us-west-2\"]\r\n}",
+					"raw": "{\r\n  \"name\": \"extend-override-demo\",\r\n  \"minPlayers\": 1,\r\n  \"maxPlayers\": 2,\r\n  \"maxActiveSessions\": -1,\r\n  \"joinability\": \"OPEN\",\r\n  \"inviteTimeout\": 60,\r\n  \"inactiveTimeout\": 60,\r\n  \"autoJoin\": true,\r\n  \"type\": \"DS\",\r\n  \"dsSource\": \"custom\",\r\n  \"dsManualSetReady\": false,\r\n  \"deployment\": \"deployment\",\r\n  \"clientVersion\": \"1.0.0\",\r\n  \"persistent\": false,\r\n  \"textChat\": false,\r\n  \"requestedRegions\": [\"us-west-2\"]\r\n}",
 					"options": {
 						"raw": {
 							"language": "json"
